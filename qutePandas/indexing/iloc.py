@@ -37,14 +37,14 @@ def iloc(df, rows=None, cols=None, return_type='q'):
         Subset of the inputs.
     """
     table = _ensure_q_table(df)
-    
+
     count = kx.q("count", table).py()
     all_cols = kx.q("cols", table).py()
-    
-    # Track if we can use optimized slice path
-    use_slice_optimization = False
-    slice_start = 0
-    slice_count = 0
+
+    # Track whether we can use the fast sublist path for contiguous row slices
+    _use_sublist = False
+    _slice_start = 0
+    _slice_count = 0
 
     if rows is None:
         row_indices = None
@@ -55,13 +55,11 @@ def iloc(df, rows=None, cols=None, return_type='q'):
     elif isinstance(rows, slice):
         start, stop, step = rows.indices(count)
         if step == 1:
-            # Use optimized path with q's native sublist
-            use_slice_optimization = True
-            slice_start = start
-            slice_count = stop - start
-            row_indices = None  # Not needed for optimized path
+            _use_sublist = True
+            _slice_start = start
+            _slice_count = stop - start
+            row_indices = None  # Not needed — sublist handles it
         else:
-            # Fall back to enumeration only for non-unit steps
             row_indices = list(range(start, stop, step))
     else:
         row_indices = list(rows)
@@ -76,20 +74,19 @@ def iloc(df, rows=None, cols=None, return_type='q'):
             target_cols = [all_cols[i] for i in range(*cols.indices(len(all_cols)))]
         else:
             target_cols = [all_cols[i] for i in cols]
-            
-    if row_indices is None and target_cols is None and not use_slice_optimization:
+
+    if not _use_sublist and row_indices is None and target_cols is None:
         return _handle_return(table, return_type)
 
-    # Optimized path for contiguous slices (step=1)
-    if use_slice_optimization:
+    # Fast path: contiguous row slice via q's sublist (no Python list overhead)
+    if _use_sublist:
+        sublist_args = kx.LongVector([_slice_start, _slice_count])
         if target_cols is not None:
-            # Slice rows and select columns
             syms = kx.SymbolVector(target_cols)
             cols_dict = kx.q('!', syms, syms)
-            q_res = kx.q('{?[sublist[x;y];();0b;z]}', [slice_start, slice_count], table, cols_dict)
+            q_res = kx.q('{?[sublist[y;x];();0b;z]}', table, sublist_args, cols_dict)
         else:
-            # Just slice rows using sublist (O(1) operation)
-            q_res = kx.q('{sublist[x;y]}', [slice_start, slice_count], table)
+            q_res = kx.q('{sublist[y;x]}', table, sublist_args)
     elif row_indices is not None and target_cols is not None:
         q_query = '{?[x y;();0b;z]}'
         syms = kx.SymbolVector(target_cols)

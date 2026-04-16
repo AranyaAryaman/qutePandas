@@ -1,11 +1,11 @@
-"""
-qutePandas - A pandas-like library for q/kdb+
-"""
-
 import os
+import sys
 
-def _setup_environment():
-    """Validates and sets up the environment for PyKX."""
+def _setup_pykx_environment():
+    """
+    Sets up the environment for PyKX BEFORE any PyKX imports.
+    This must run before importing any module that uses PyKX.
+    """
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     env_path = os.path.join(root, ".env")
     
@@ -20,17 +20,47 @@ def _setup_environment():
                     if len(parts) == 2:
                         key, value = parts
                         value = value.strip().strip('"').strip("'")
+                        # Only set if not already in environment
                         if key.strip() and key.strip() not in os.environ:
                             os.environ[key.strip()] = value
-
+    
+    # Check for valid license files in priority order
     qutepandas_home = os.path.expanduser("~/.qutepandas")
     local_kdb = os.path.join(root, "kdb_lic")
+    
+    license_found = False
+    valid_license_path = None
+    
     if os.path.exists(os.path.join(local_kdb, "kc.lic")):
-        os.environ['QLIC'] = local_kdb
+        valid_license_path = local_kdb
+        license_found = True
     elif os.path.exists(os.path.join(qutepandas_home, "kc.lic")):
-        os.environ['QLIC'] = qutepandas_home
+        valid_license_path = qutepandas_home
+        license_found = True
+    
+    if license_found and valid_license_path:
+        os.environ['QLIC'] = valid_license_path
+        os.environ.pop('PYKX_UNLICENSED', None)
+    elif 'QLIC' in os.environ:
+        qlic_path = os.environ['QLIC']
+        if not (os.path.exists(os.path.join(qlic_path, "kc.lic")) or 
+                os.path.exists(os.path.join(qlic_path, "k4.lic"))):
+            del os.environ['QLIC']
+            if 'QHOME' in os.environ:
+                del os.environ['QHOME']
+            license_found = False
+    
+    if not license_found and 'PYKX_UNLICENSED' not in os.environ:
+        os.environ['PYKX_UNLICENSED'] = 'true'
+    
+    if 'PYKX_RELEASE_GIL' not in os.environ:
+        os.environ['PYKX_RELEASE_GIL'] = 'true'
+    
+    if 'PYKX_ENFORCE_EMBEDDED_IMPORT' not in os.environ:
+        os.environ['PYKX_ENFORCE_EMBEDDED_IMPORT'] = '0'
 
-_setup_environment()
+_setup_pykx_environment()
+
 from .core.dataframe import DataFrame
 from .core.connection import connect, get_license_info, install_license
 from .core.display import py, np, pd, pa, pt, print
@@ -59,4 +89,4 @@ from .introspection.dtypes import dtypes
 
 from .indexing import loc, iloc
 
-__version__ = "1.0.0"
+__version__ = "1.1.4"
